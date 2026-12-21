@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Étage — balade</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:-apple-system,system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+  canvas{display:block}
+  #barre{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.55))}
+  #barre b{color:#fff;font-size:13px;align-self:center;opacity:.8;width:100%;text-align:center}
+  .c{border:2px solid rgba(255,255,255,.7);border-radius:20px;padding:7px 12px 7px 8px;color:#fff;background:rgba(0,0,0,.35);font-size:14px;display:flex;align-items:center;gap:7px}
+  .c i{width:20px;height:20px;border-radius:50%;display:inline-block;border:1px solid rgba(255,255,255,.6);background-size:cover;background-position:center}
+  .c.on{background:rgba(255,255,255,.9);color:#111}
+  #autre{width:34px;height:34px;border:none;background:none;padding:0}
+  #aide{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;color:#fff;font-size:13px;text-align:center;opacity:.85;text-shadow:0 1px 3px #000;pointer-events:none}
+  #joy{position:fixed;width:110px;height:110px;border-radius:50%;border:2px solid rgba(255,255,255,.5);display:none;pointer-events:none}
+  #joy b{position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.6);left:33px;top:33px}
+  #charge{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#ccc;font-size:16px}
+  #plan{position:fixed;top:calc(40px + env(safe-area-inset-top));right:8px;width:96px;height:240px;background:rgba(0,0,0,.28);border-radius:8px;opacity:.85}
+  #photo{position:fixed;top:calc(290px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(0,0,0,.35);color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center}
+</style>
+<script type="importmap">__IMPORTMAP__</script>
+</head>
+<body>
+<div id="charge">Chargement de l'étage…</div>
+<div id="aide">Glisse à droite pour regarder · pouce à gauche pour avancer · la chambre est derrière la porte à droite</div>
+<div id="joy"><b></b></div>
+<div id="barre"></div>
+<canvas id="plan" width="240" height="600"></canvas>
+<div id="photo" title="enregistrer la vue">📷</div>
+<script id="glb_couloir" type="application/octet-stream">__GLB_COULOIR__</script>
+<script id="glb_chambre" type="application/octet-stream">__GLB_CHAMBRE__</script>
+<script id="tex" type="application/json">__TEX__</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'gltf';
+
+// Repère commun : celui de la maquette du couloir (Blender : x le long du couloir vers l'escalier, y à gauche, z haut).
+// La chambre y est posée par le plan RoomPlan de l'étage (etage/calage-etage.py) :
+//   couloir (xc, yc) = (Y - 1.98, -3.19 - X)  où (X, Y) est le repère de la maquette de la chambre,
+//   portes alignées ; le renfoncement de la chambre (X = -2.52) est le dos du mur du couloir (y = -0.67, 12 cm).
+//   Les murs de la chambre ont 25 cm d'épaisseur vers l'extérieur : un plan de coupe les arrête au mur du couloir.
+const CH={dx:-1.98,dy:-3.19};
+const versChambre=(x,y)=>({X:-3.19-y,Y:x+1.98});
+
+const COULEURS=[["actuel","#ECE5D6"],["sauge","#A3B49A"],["bleu-gris","#97A6B6"],["terracotta","#B5654A"],["vert olive","#6E7148"],["De Nîmes","#748284"],["bleu nuit","#1F2B48"]];
+const REF=new THREE.Color(COULEURS[0][1]);
+const PAPIERS=[["Tropiques · centre","ch_papier_tropiques-centre"],["Tropiques · gauche","ch_papier_tropiques-gauche"],["sans papier","ch_papier_blanc"]];
+
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.NoToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x111111);
+const camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,0.03,60);
+camera.rotation.order='YXZ';
+const OEIL=1.6;
+let pos={x:-3.3,y:0},yaw=-Math.PI/2,pitch=-0.05;
+
+function dansCouloir(x,y){
+  if(x>-5.85&&x<3.3&&y>-0.42&&y<0.42) return true;
+  if(x>1.6&&x<2.22&&y>-0.98&&y<=-0.42) return true;
+  if(x>0.55&&x<5.1&&y>-4.15&&y<=-0.95&&!(x>1.45&&x<3.95&&y<-2.45)) return true;
+  if(x>=3.3&&x<7.55&&y>-0.6&&y<0.45) return true;
+  if(x>=7.55&&x<8.15&&y>-0.6&&y<0.45) return true;
+  return false;
+}
+function dansChambre(X,Y){
+  const salle=(X>-1.55&&X<1.98&&Y>-2.15&&Y<1.53)||(X>-2.27&&X<=-1.55&&Y>0.12&&Y<1.53);
+  if(!salle) return false;
+  if(X>-1.30&&X<1.12&&Y<0.08) return false;
+  if(X>1.50&&Y>-1.85&&Y<-0.60) return false;
+  if(X>1.25&&Y>0.95) return false;
+  return true;
+}
+const SEUIL={x0:-1.80,x1:-1.34,y0:-0.95,y1:-0.40};   // passage par la porte de la chambre
+const dansSeuil=(x,y)=>x>SEUIL.x0&&x<SEUIL.x1&&y>SEUIL.y0&&y<SEUIL.y1;
+function dans(x,y){const c=versChambre(x,y);return dansCouloir(x,y)||dansSeuil(x,y)||dansChambre(c.X,c.Y);}
+const ici=()=>{const c=versChambre(pos.x,pos.y);return dansChambre(c.X,c.Y)?'chambre':'couloir';};
+
+// Les deux portes sont cuites fermées : on retire leurs triangles (boîte en repère Blender de chaque maquette).
+function percer(g,b){
+  g.traverse(o=>{
+    if(!o.isMesh) return;
+    o.updateMatrix();const geo=o.geometry,p=geo.attributes.position;
+    if(!geo.index) geo.setIndex([...Array(p.count).keys()]);   // le couloir est exporté sans index
+    const idx=geo.index;
+    const v=new THREE.Vector3(),M=o.matrix,garde=[];
+    const dedans=i=>{v.fromBufferAttribute(p,i).applyMatrix4(M);const X=v.x,Y=-v.z,Z=v.y;   // three -> Blender
+      return X>b.x0&&X<b.x1&&Y>b.y0&&Y<b.y1&&Z>b.z0&&Z<b.z1;};
+    for(let t=0;t<idx.count;t+=3){const a=idx.getX(t),c=idx.getX(t+1),d=idx.getX(t+2);
+      if(!(dedans(a)&&dedans(c)&&dedans(d))) garde.push(a,c,d);}
+    geo.setIndex(garde);
+  });
+}
+function lire(id){const s=atob(document.getElementById(id).textContent.trim());const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u.buffer;}
+const TEXDATA=JSON.parse(document.getElementById('tex').textContent);const TEX={};
+const tl=new THREE.TextureLoader();   // le chargeur glTF ne décode pas les images intégrées : la page les charge elle-même
+await Promise.all(Object.entries(TEXDATA).map(async([k,u])=>{const t=await tl.loadAsync(u);t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=renderer.capabilities.getMaxAnisotropy();TEX[k]=t;}));
+const charge=b=>new Promise((ok,ko)=>new GLTFLoader().parse(b,'',ok,ko));
+const murs=[];let papier=null;
+function habiller(g,pre,groupes){
+  g.traverse(o=>{
+    if(!o.isMesh) return;
+    const nom=o.name+' '+(o.parent?.name||'');
+    if(/verre/.test(nom)){o.material=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.07,depthWrite:false});return;}
+    const grp=nom.match(new RegExp('grp_('+groupes+')'));const m=new THREE.MeshBasicMaterial({color:0xffffff});
+    if(grp){
+      if(grp[1]==='papier'){m.map=TEX[PAPIERS[0][1]];papier=m;}else m.map=TEX[pre+grp[1]];
+      if(pre==='co_'&&grp[1]==='mur') murs.push(m);
+    }
+    o.material=m;
+  });
+}
+try{
+  const [co,ch]=await Promise.all([charge(lire('glb_couloir')),charge(lire('glb_chambre'))]);
+  habiller(co.scene,'co_','mur|blanc|sol|divers');habiller(ch.scene,'ch_','mur|blanc|sol|divers|lit|papier');
+  percer(co.scene,{x0:-1.96,x1:-1.18,y0:-0.70,y1:-0.50,z0:-0.01,z1:1.99});        // porte vitrée du couloir
+  percer(ch.scene,{x0:-2.60,x1:-2.40,y0:0.015,y1:0.805,z0:-0.01,z1:2.005});         // porte de la chambre
+  const gch=new THREE.Group();gch.add(ch.scene);gch.rotation.y=-Math.PI/2;gch.position.set(CH.dx,0,-CH.dy);
+  scene.add(co.scene,gch);window.__dbg={scene,camera,THREE,dans,ici:()=>ici()};
+  renderer.localClippingEnabled=true;const coupe=[new THREE.Plane(new THREE.Vector3(0,0,1),-0.56)];   // garde y < -0.56 (three : z > 0.56)
+  ch.scene.traverse(o=>{if(o.isMesh) o.material.clippingPlanes=coupe;});
+  document.getElementById('charge').remove();
+  peindre(COULEURS[0][1]);
+  const h=new URLSearchParams(location.hash.slice(1));   // essais : #x=..&y=..&yaw=..&pitch=..
+  if(h.has('x')) pos={x:+h.get('x'),y:+(h.get('y')||0)};if(h.has('yaw')) yaw=+h.get('yaw');if(h.has('pitch')) pitch=+h.get('pitch');
+}catch(e){document.getElementById('charge').textContent='Erreur : '+e;}
+
+function peindre(hex){const c=new THREE.Color(hex);const f=new THREE.Color(c.r/REF.r,c.g/REF.g,c.b/REF.b);murs.forEach(m=>m.color.copy(f));}
+let couleur=0,choixPapier=0,piece=null;const barre=document.getElementById('barre');
+function barreDe(p){
+  barre.innerHTML='';const t=document.createElement('b');t.textContent=p==='chambre'?'Chambre · papier peint':'Couloir · murs';barre.appendChild(t);
+  if(p==='chambre') PAPIERS.forEach(([n,k],i)=>{const b=document.createElement('div');b.className='c'+(i===choixPapier?' on':'');
+    b.innerHTML=`<i style="background-image:url(${TEXDATA[k]})"></i>${n}`;
+    b.onclick=()=>{choixPapier=i;if(papier){papier.map=TEX[k];papier.needsUpdate=true;}barreDe(p);};barre.appendChild(b);});
+  else{COULEURS.forEach(([n,h],i)=>{const b=document.createElement('div');b.className='c'+(i===couleur?' on':'');b.innerHTML=`<i style="background:${h}"></i>${n}`;
+      b.onclick=()=>{couleur=i;peindre(h);barreDe(p);};barre.appendChild(b);});
+    const a=document.createElement('input');a.type='color';a.id='autre';a.value='#6b8f71';a.oninput=()=>{couleur=-1;peindre(a.value);};barre.appendChild(a);}
+}
+
+const touches={};addEventListener('keydown',e=>{const k=e.key.toLowerCase();touches[k]=true;if(k.startsWith('arrow')||k===' ')e.preventDefault();});addEventListener('keyup',e=>touches[e.key.toLowerCase()]=false);
+let regard=null,manette=null;const joy=document.getElementById('joy'),bille=joy.firstElementChild;let mv={x:0,y:0};
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{
+  cv.setPointerCapture(e.pointerId);
+  if(e.pointerType!=='mouse'&&e.clientX<innerWidth/2&&!manette){manette={id:e.pointerId,x:e.clientX,y:e.clientY};
+    joy.style.display='block';joy.style.left=(e.clientX-55)+'px';joy.style.top=(e.clientY-55)+'px';}
+  else regard={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+cv.addEventListener('pointermove',e=>{
+  if(manette&&e.pointerId===manette.id){let dx=e.clientX-manette.x,dy=e.clientY-manette.y;const r=Math.hypot(dx,dy),R=45;
+    if(r>R){dx*=R/r;dy*=R/r;}bille.style.left=(33+dx)+'px';bille.style.top=(33+dy)+'px';mv={x:dx/R,y:-dy/R};}
+  else if(regard&&e.pointerId===regard.id){yaw-=(e.clientX-regard.x)*0.004;pitch-=(e.clientY-regard.y)*0.004;
+    pitch=Math.max(-1.3,Math.min(1.3,pitch));regard.x=e.clientX;regard.y=e.clientY;}
+});
+const fin=e=>{if(manette&&e.pointerId===manette.id){manette=null;mv={x:0,y:0};joy.style.display='none';bille.style.left=bille.style.top='33px';}
+  if(regard&&e.pointerId===regard.id) regard=null;};
+cv.addEventListener('pointerup',fin);cv.addEventListener('pointercancel',fin);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+let t0=performance.now();
+function boucle(t){
+  const dt=Math.min(0.05,(t-t0)/1000);t0=t;
+  let av=mv.y,la=mv.x;
+  if(touches['z']||touches['w']||touches['arrowup']) av=1;
+  if(touches['s']||touches['arrowdown']) av=-1;
+  if(touches['q']||touches['a']) la=-1;
+  if(touches['d']) la=1;
+  if(touches['arrowleft']) yaw+=1.8*dt;
+  if(touches['arrowright']) yaw-=1.8*dt;
+  const v=(touches['shift']?2.2:1.1)*dt;
+  const fx=-Math.sin(yaw),fz=-Math.cos(yaw),rx=Math.cos(yaw),rz=-Math.sin(yaw);
+  const dx=(fx*av+rx*la)*v,dz=(fz*av+rz*la)*v;
+  const nx=pos.x+dx,ny=pos.y-dz;
+  if(dans(nx,ny)){pos.x=nx;pos.y=ny;}else if(dans(nx,pos.y)) pos.x=nx;else if(dans(pos.x,ny)) pos.y=ny;
+  const p=ici();if(p!==piece){piece=p;barreDe(p);}
+  const sol=pos.x<=3.45||pos.y<-0.6?0:Math.max(-2.88,-(pos.x-3.45)/0.26*0.18);
+  camera.position.set(pos.x,sol+OEIL,-pos.y);camera.rotation.set(pitch,yaw,0);
+  renderer.render(scene,camera);requestAnimationFrame(boucle);
+}
+// mini-plan : couloir vertical (entrée en bas), chambre à droite
+const pc=document.getElementById('plan').getContext('2d');
+function P(x,y){return [8+(0.55-y)*38, 585-(x+6.05)*38]}
+function poly(pts,f){pc.fillStyle=f;pc.beginPath();pts.forEach(([x,y],i)=>{const [a,b]=P(x,y);i?pc.lineTo(a,b):pc.moveTo(a,b);});pc.closePath();pc.fill();}
+const rect=(x0,x1,y0,y1,f)=>poly([[x0,y0],[x1,y0],[x1,y1],[x0,y1]],f);
+const rectCh=(X0,X1,Y0,Y1,f)=>poly([[X0,Y0],[X1,Y0],[X1,Y1],[X0,Y1]].map(([X,Y])=>[Y+CH.dx,CH.dy-X]),f);
+function dessinePlan(){
+  pc.clearRect(0,0,240,600);
+  rect(-6.05,3.45,-0.55,0.55,'rgba(255,255,255,.55)');rect(3.45,8.3,-0.73,0.55,'rgba(200,160,110,.6)');rect(0.35,5.3,-4.6,-0.73,'rgba(255,255,255,.3)');
+  rectCh(-1.80,2.24,-2.40,1.78,'rgba(255,255,255,.55)');rectCh(-2.52,-1.80,-0.15,1.78,'rgba(255,255,255,.55)');
+  rectCh(-1.04,0.84,-2.38,-0.25,'rgba(200,160,110,.7)');rectCh(-1.80,2.24,-2.46,-2.40,'rgba(90,150,80,1)');rectCh(2.24,2.34,-0.20,0.93,'rgba(140,200,255,.95)');
+  rect(-1.95,-1.19,-0.66,-0.55,'rgba(255,220,150,.95)');rect(1.525,2.3,-0.78,-0.68,'rgba(140,200,255,.9)');
+  const [cx,cy]=P(pos.x,pos.y);const fx=-Math.sin(yaw),fz=-Math.cos(yaw);
+  pc.save();pc.translate(cx,cy);pc.rotate(Math.atan2(fz,fx));
+  pc.fillStyle='#ff5a3c';pc.beginPath();pc.moveTo(0,-14);pc.lineTo(8,8);pc.lineTo(0,3);pc.lineTo(-8,8);pc.closePath();pc.fill();pc.restore();
+}
+setInterval(dessinePlan,100);
+document.getElementById('photo').onclick=()=>{const a=document.createElement('a');a.download='etage.png';a.href=renderer.domElement.toDataURL('image/png');a.click();};
+requestAnimationFrame(boucle);
+setTimeout(()=>{const a=document.getElementById('aide');if(a)a.style.transition='opacity 1s',a.style.opacity=0;},9000);
+</script>
+</body>
+</html>

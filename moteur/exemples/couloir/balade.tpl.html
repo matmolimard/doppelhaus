@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Couloir — balade</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:-apple-system,system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+  canvas{display:block}
+  #barre{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.55))}
+  .c{border:2px solid rgba(255,255,255,.7);border-radius:20px;padding:7px 12px 7px 8px;color:#fff;background:rgba(0,0,0,.35);font-size:14px;display:flex;align-items:center;gap:7px}
+  .c i{width:18px;height:18px;border-radius:50%;display:inline-block;border:1px solid rgba(255,255,255,.6)}
+  .c.on{background:rgba(255,255,255,.9);color:#111}
+  #autre{width:34px;height:34px;border:none;background:none;padding:0}
+  #aide{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;color:#fff;font-size:13px;text-align:center;opacity:.85;text-shadow:0 1px 3px #000;pointer-events:none}
+  #joy{position:fixed;width:110px;height:110px;border-radius:50%;border:2px solid rgba(255,255,255,.5);display:none;pointer-events:none}
+  #joy b{position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.6);left:33px;top:33px}
+  #charge{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#ccc;font-size:16px}
+  #plan{position:fixed;top:calc(40px + env(safe-area-inset-top));right:8px;width:80px;height:200px;background:rgba(0,0,0,.28);border-radius:8px;opacity:.85}
+  #photo{position:fixed;top:calc(250px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(0,0,0,.35);color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center}
+</style>
+<script type="importmap">__IMPORTMAP__</script>
+</head>
+<body>
+<div id="charge">Chargement du couloir…</div>
+<div id="aide">Glisse à droite pour regarder · pouce à gauche pour avancer · ordinateur : flèches ou ZQSD + souris</div>
+<div id="joy"><b></b></div>
+<div id="barre"></div>
+<canvas id="plan" width="240" height="600"></canvas>
+<div id="photo" title="enregistrer la vue">📷</div>
+<script id="glb" type="application/octet-stream">__GLB__</script>
+<script id="tex" type="application/json">__TEX__</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'gltf';
+
+const COULEURS=[["actuel","#ECE5D6"],["sauge","#A3B49A"],["bleu-gris","#97A6B6"],["terracotta","#B5654A"],["vert olive","#6E7148"],["De Nîmes","#748284"],["bleu nuit","#1F2B48"]];
+const REF=new THREE.Color(COULEURS[0][1]);             // couleur des murs pendant la cuisson de la lumière
+
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.NoToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x111111);
+const camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,0.03,60);
+camera.rotation.order='YXZ';
+
+// repère : Blender (x, y, z haut) -> three (x, z, -y)
+const OEIL=1.6;
+let pos={x:-5.3,y:0},yaw=-Math.PI/2,pitch=-0.05;   // regard vers +x
+function dans(x,y){
+  if(x>-5.85&&x<3.3&&y>-0.42&&y<0.42) return true;              // couloir
+  if(x>1.6&&x<2.22&&y>-0.98&&y<=-0.42) return true;             // porte coulissante
+  if(x>0.55&&x<5.1&&y>-4.15&&y<=-0.95&&!(x>1.45&&x<3.95&&y<-2.45)) return true;  // bibliothèque, hors canapé
+  if(x>=3.3&&x<7.55&&y>-0.6&&y<0.45) return true;              // escalier
+  if(x>=7.55&&x<8.15&&y>-0.6&&y<0.45) return true;             // palier du bas
+  return false;
+}
+const murs=[];
+const bin=atob(document.getElementById('glb').textContent.trim());const buf=new Uint8Array(bin.length);
+for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
+const TEXDATA=JSON.parse(document.getElementById('tex').textContent);const TEX={};
+const tl=new THREE.TextureLoader();
+await Promise.all(Object.entries(TEXDATA).map(async([k,u])=>{const t=await tl.loadAsync(u);t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=renderer.capabilities.getMaxAnisotropy();t.generateMipmaps=true;TEX[k]=t;}));
+new GLTFLoader().parse(buf.buffer,'',g=>{
+  g.scene.traverse(o=>{
+    if(!o.isMesh) return;
+    const ancien=o.material;
+    if(/verre/.test(o.name)||/verre/.test(o.parent?.name||'')){
+      o.material=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.07,depthWrite:false});
+    }else{
+      const nom=(o.name+' '+(o.parent?.name||'')).match(/grp_(mur|blanc|sol|divers)/);
+      const m=new THREE.MeshBasicMaterial({color:0xffffff});
+      if(nom){m.map=TEX[nom[1]];}
+      o.material=m;
+      if(nom&&nom[1]==='mur') murs.push(m);
+    }
+  });
+  scene.add(g.scene);document.getElementById('charge').remove();choisir(0);
+  if(location.hash.includes('debug')){const d=document.createElement('pre');d.id='dbg';const L=[];g.scene.traverse(o=>{if(o.isMesh)L.push(o.name+' map='+(o.material.map?(o.material.map.image?(o.material.map.image.width+'x'+o.material.map.image.height):'sans image'):'aucune'))});d.textContent=L.join('\n')+'\nmaxTex='+renderer.capabilities.maxTextureSize;document.body.appendChild(d);}
+  const h=new URLSearchParams(location.hash.slice(1));   // essais : #x=..&y=..&yaw=..&c=..
+  if(h.has('x')) pos={x:+h.get('x'),y:+(h.get('y')||0)};if(h.has('yaw')) yaw=+h.get('yaw');if(h.has('c')) choisir(+h.get('c'));
+},e=>{document.getElementById('charge').textContent='Erreur : '+e});
+
+function peindre(hex){
+  const c=new THREE.Color(hex);       // valeurs linéaires
+  const f=new THREE.Color(c.r/REF.r,c.g/REF.g,c.b/REF.b);
+  murs.forEach(m=>m.color.copy(f));
+}
+const barre=document.getElementById('barre');const boutons=[];
+function choisir(i){peindre(COULEURS[i][1]);boutons.forEach((b,j)=>b.classList.toggle('on',i===j));}
+COULEURS.forEach(([n,h],i)=>{const b=document.createElement('div');b.className='c';b.innerHTML=`<i style="background:${h}"></i>${n}`;
+  b.onclick=()=>choisir(i);barre.appendChild(b);boutons.push(b);});
+const autre=document.createElement('input');autre.type='color';autre.id='autre';autre.value='#6b8f71';autre.title='autre couleur';
+autre.oninput=()=>{peindre(autre.value);boutons.forEach(b=>b.classList.remove('on'));};barre.appendChild(autre);
+
+// commandes
+const touches={};addEventListener('keydown',e=>{const k=e.key.toLowerCase();touches[k]=true;if(k.startsWith('arrow')||k===' ')e.preventDefault();});addEventListener('keyup',e=>touches[e.key.toLowerCase()]=false);
+let regard=null,manette=null;const joy=document.getElementById('joy'),bille=joy.firstElementChild;let mv={x:0,y:0};
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{
+  cv.setPointerCapture(e.pointerId);
+  if(e.pointerType!=='mouse'&&e.clientX<innerWidth/2&&!manette){manette={id:e.pointerId,x:e.clientX,y:e.clientY};
+    joy.style.display='block';joy.style.left=(e.clientX-55)+'px';joy.style.top=(e.clientY-55)+'px';}
+  else regard={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+cv.addEventListener('pointermove',e=>{
+  if(manette&&e.pointerId===manette.id){let dx=e.clientX-manette.x,dy=e.clientY-manette.y;const r=Math.hypot(dx,dy),R=45;
+    if(r>R){dx*=R/r;dy*=R/r;}bille.style.left=(33+dx)+'px';bille.style.top=(33+dy)+'px';mv={x:dx/R,y:-dy/R};}
+  else if(regard&&e.pointerId===regard.id){yaw-=(e.clientX-regard.x)*0.004;pitch-=(e.clientY-regard.y)*0.004;
+    pitch=Math.max(-1.3,Math.min(1.3,pitch));regard.x=e.clientX;regard.y=e.clientY;}
+});
+const fin=e=>{if(manette&&e.pointerId===manette.id){manette=null;mv={x:0,y:0};joy.style.display='none';bille.style.left=bille.style.top='33px';}
+  if(regard&&e.pointerId===regard.id) regard=null;};
+cv.addEventListener('pointerup',fin);cv.addEventListener('pointercancel',fin);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+let t0=performance.now();
+function boucle(t){
+  const dt=Math.min(0.05,(t-t0)/1000);t0=t;
+  let av=mv.y,la=mv.x;
+  if(touches['z']||touches['w']||touches['arrowup']) av=1;
+  if(touches['s']||touches['arrowdown']) av=-1;
+  if(touches['q']||touches['a']) la=-1;
+  if(touches['d']) la=1;
+  if(touches['arrowleft']) yaw+=1.8*dt;
+  if(touches['arrowright']) yaw-=1.8*dt;
+  const v=(touches['shift']?2.2:1.2)*dt;
+  // avant = direction du regard ; en Blender : x = -sin(yaw)·…, voir repère
+  const fx=-Math.sin(yaw),fz=-Math.cos(yaw);          // three : avant
+  const rx=Math.cos(yaw),rz=-Math.sin(yaw);           // three : droite
+  const dx=(fx*av+rx*la)*v,dz=(fz*av+rz*la)*v;        // three
+  const nx=pos.x+dx,ny=pos.y-dz;                      // retour en Blender (y = -z)
+  if(dans(nx,ny)){pos.x=nx;pos.y=ny;}else if(dans(nx,pos.y)) pos.x=nx;else if(dans(pos.x,ny)) pos.y=ny;
+  const sol=pos.x<=3.45?0:Math.max(-2.88,-(pos.x-3.45)/0.26*0.18);
+  camera.position.set(pos.x,sol+OEIL,-pos.y);camera.rotation.set(pitch,yaw,0);
+  renderer.render(scene,camera);requestAnimationFrame(boucle);
+}
+// mini-plan : couloir vertical, entrée en bas
+const pc=document.getElementById('plan').getContext('2d');
+const E=42;   // 42 px par mètre
+function P(x,y){return [10+(0.55-y)*40, 590-(x+6.05)*40]}
+function rect(x0,x1,y0,y1,f){const [a,b]=P(x0,y1),[c,d]=P(x1,y0);pc.fillStyle=f;pc.fillRect(Math.min(a,c),Math.min(b,d),Math.abs(c-a),Math.abs(d-b));}
+function dessinePlan(){
+  pc.clearRect(0,0,240,600);
+  rect(-6.05,3.45,-0.55,0.55,'rgba(255,255,255,.55)');           // couloir
+  rect(3.45,8.3,-0.73,0.55,'rgba(200,160,110,.6)');               // escalier
+  rect(0.35,5.3,-4.6,-0.73,'rgba(255,255,255,.3)');               // bibliothèque
+  rect(1.525,2.3,-0.78,-0.68,'rgba(140,200,255,.9)');             // porte coulissante
+  rect(-1.95,-1.19,-0.6,-0.55,'rgba(255,220,150,.9)');rect(-5.89,-5.1,-0.6,-0.55,'rgba(255,220,150,.9)');rect(-6.1,-6.05,-0.39,0.39,'rgba(255,220,150,.9)');
+  const [cx,cy]=P(pos.x,pos.y);const fx=-Math.sin(yaw),fz=-Math.cos(yaw);   // avant en three ; Blender : (fx, -fz)
+  pc.save();pc.translate(cx,cy);pc.rotate(Math.atan2(fz,fx));
+  pc.fillStyle='#ff5a3c';pc.beginPath();pc.moveTo(0,-14);pc.lineTo(8,8);pc.lineTo(0,3);pc.lineTo(-8,8);pc.closePath();pc.fill();pc.restore();
+}
+setInterval(dessinePlan,100);
+document.getElementById('photo').onclick=()=>{const a=document.createElement('a');a.download='couloir.png';a.href=renderer.domElement.toDataURL('image/png');a.click();};
+requestAnimationFrame(boucle);
+setTimeout(()=>{const a=document.getElementById('aide');if(a)a.style.transition='opacity 1s',a.style.opacity=0;},9000);
+</script>
+</body>
+</html>

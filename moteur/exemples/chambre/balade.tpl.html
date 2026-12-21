@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Chambre — balade</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#111;font-family:-apple-system,system-ui,sans-serif;touch-action:none;-webkit-user-select:none;user-select:none}
+  canvas{display:block}
+  #barre{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px 10px calc(10px + env(safe-area-inset-bottom));background:linear-gradient(transparent,rgba(0,0,0,.55))}
+  .c{border:2px solid rgba(255,255,255,.7);border-radius:20px;padding:7px 12px 7px 8px;color:#fff;background:rgba(0,0,0,.35);font-size:14px;display:flex;align-items:center;gap:7px}
+  .c i{width:22px;height:22px;border-radius:50%;display:inline-block;border:1px solid rgba(255,255,255,.6);background-size:cover;background-position:center}
+  .c.on{background:rgba(255,255,255,.9);color:#111}
+  #aide{position:fixed;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;color:#fff;font-size:13px;text-align:center;opacity:.85;text-shadow:0 1px 3px #000;pointer-events:none}
+  #joy{position:fixed;width:110px;height:110px;border-radius:50%;border:2px solid rgba(255,255,255,.5);display:none;pointer-events:none}
+  #joy b{position:absolute;width:44px;height:44px;border-radius:50%;background:rgba(255,255,255,.6);left:33px;top:33px}
+  #charge{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#ccc;font-size:16px}
+  #plan{position:fixed;top:calc(40px + env(safe-area-inset-top));right:8px;width:100px;height:89px;background:rgba(0,0,0,.28);border-radius:8px;opacity:.85}
+  #photo{position:fixed;top:calc(140px + env(safe-area-inset-top));right:10px;width:44px;height:44px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(0,0,0,.35);color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center}
+</style>
+<script type="importmap">__IMPORTMAP__</script>
+</head>
+<body>
+<div id="charge">Chargement de la chambre…</div>
+<div id="aide">Glisse à droite pour regarder · pouce à gauche pour avancer · ordinateur : flèches ou ZQSD + souris</div>
+<div id="joy"><b></b></div>
+<div id="barre"></div>
+<canvas id="plan" width="240" height="214"></canvas>
+<div id="photo" title="enregistrer la vue">📷</div>
+<script id="glb" type="application/octet-stream">__GLB__</script>
+<script id="tex" type="application/json">__TEX__</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'gltf';
+
+// Papier peint du mur de tête de lit : une texture cuite par cadrage (lumière comprise) ; le reste est blanc.
+const PAPIERS=[["Tropiques · centre","papier_tropiques-centre"],["Tropiques · gauche","papier_tropiques-gauche"],["sans papier","papier_blanc"]];
+
+const renderer=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);
+renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.NoToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x111111);
+const camera=new THREE.PerspectiveCamera(72,innerWidth/innerHeight,0.03,60);
+camera.rotation.order='YXZ';
+
+// repère : Blender (x, y, z haut) -> three (x, z, -y)
+// chambre : x de -2.52 (porte) à 2.24 (fenêtre), y de -2.40 (tête de lit, papier peint) à 1.78 (niche)
+const OEIL=1.6;
+let pos={x:-1.70,y:0.75},yaw=-2.17,pitch=-0.08;   // depuis la porte, vers l'angle tête de lit / fenêtre
+function dans(x,y){
+  const salle=(x>-1.55&&x<1.98&&y>-2.15&&y<1.53)||(x>-2.27&&x<=-1.55&&y>0.12&&y<1.53);
+  if(!salle) return false;
+  if(x>-1.30&&x<1.12&&y<0.08) return false;          // lit et banc
+  if(x>1.50&&y>-1.85&&y<-0.60) return false;          // échelle et chaise
+  if(x>1.25&&y>0.95) return false;                    // fauteuil
+  return true;
+}
+const bin=atob(document.getElementById('glb').textContent.trim());const buf=new Uint8Array(bin.length);
+for(let i=0;i<bin.length;i++) buf[i]=bin.charCodeAt(i);
+const TEXDATA=JSON.parse(document.getElementById('tex').textContent);const TEX={};
+const tl=new THREE.TextureLoader();   // le chargeur glTF ne décode pas les images intégrées : la page les charge elle-même
+await Promise.all(Object.entries(TEXDATA).map(async([k,u])=>{const t=await tl.loadAsync(u);t.flipY=false;t.colorSpace=THREE.SRGBColorSpace;
+  t.anisotropy=renderer.capabilities.getMaxAnisotropy();t.generateMipmaps=true;TEX[k]=t;}));
+let papier=null;
+new GLTFLoader().parse(buf.buffer,'',g=>{
+  g.scene.traverse(o=>{
+    if(!o.isMesh) return;
+    const nom=(o.name+' '+(o.parent?.name||''));
+    if(/verre/.test(nom)){
+      o.material=new THREE.MeshBasicMaterial({color:0xffffff,transparent:true,opacity:0.07,depthWrite:false});
+    }else{
+      const grp=nom.match(/grp_(mur|blanc|sol|divers|lit|papier)/);
+      const m=new THREE.MeshBasicMaterial({color:0xffffff});
+      if(grp) m.map=grp[1]==='papier'?TEX[PAPIERS[0][1]]:TEX[grp[1]];
+      if(grp&&grp[1]==='papier') papier=m;
+      o.material=m;
+    }
+  });
+  scene.add(g.scene);document.getElementById('charge').remove();choisir(0);
+  if(location.hash.includes('debug')){const d=document.createElement('pre');d.id='dbg';const L=[];g.scene.traverse(o=>{if(o.isMesh)L.push(o.name+' map='+(o.material.map?(o.material.map.image?(o.material.map.image.width+'x'+o.material.map.image.height):'sans image'):'aucune'))});d.textContent=L.join('\n')+'\nmaxTex='+renderer.capabilities.maxTextureSize;document.body.appendChild(d);}
+  const h=new URLSearchParams(location.hash.slice(1));   // essais : #x=..&y=..&yaw=..&pitch=..&c=..
+  if(h.has('x')) pos={x:+h.get('x'),y:+(h.get('y')||0)};if(h.has('yaw')) yaw=+h.get('yaw');if(h.has('pitch')) pitch=+h.get('pitch');if(h.has('c')) choisir(+h.get('c'));
+},e=>{document.getElementById('charge').textContent='Erreur : '+e});
+
+const barre=document.getElementById('barre');const boutons=[];
+function choisir(i){if(papier){papier.map=TEX[PAPIERS[i][1]];papier.needsUpdate=true;}boutons.forEach((b,j)=>b.classList.toggle('on',i===j));}
+PAPIERS.forEach(([n,k],i)=>{const b=document.createElement('div');b.className='c';
+  const pastille=document.createElement('i');pastille.style.backgroundImage=`url(${TEXDATA[k]})`;b.appendChild(pastille);b.appendChild(document.createTextNode(n));
+  b.onclick=()=>choisir(i);barre.appendChild(b);boutons.push(b);});
+window.choisir=choisir;
+
+// commandes
+const touches={};addEventListener('keydown',e=>{const k=e.key.toLowerCase();touches[k]=true;if(k.startsWith('arrow')||k===' ')e.preventDefault();});addEventListener('keyup',e=>touches[e.key.toLowerCase()]=false);
+let regard=null,manette=null;const joy=document.getElementById('joy'),bille=joy.firstElementChild;let mv={x:0,y:0};
+const cv=renderer.domElement;
+cv.addEventListener('pointerdown',e=>{
+  cv.setPointerCapture(e.pointerId);
+  if(e.pointerType!=='mouse'&&e.clientX<innerWidth/2&&!manette){manette={id:e.pointerId,x:e.clientX,y:e.clientY};
+    joy.style.display='block';joy.style.left=(e.clientX-55)+'px';joy.style.top=(e.clientY-55)+'px';}
+  else regard={id:e.pointerId,x:e.clientX,y:e.clientY};
+});
+cv.addEventListener('pointermove',e=>{
+  if(manette&&e.pointerId===manette.id){let dx=e.clientX-manette.x,dy=e.clientY-manette.y;const r=Math.hypot(dx,dy),R=45;
+    if(r>R){dx*=R/r;dy*=R/r;}bille.style.left=(33+dx)+'px';bille.style.top=(33+dy)+'px';mv={x:dx/R,y:-dy/R};}
+  else if(regard&&e.pointerId===regard.id){yaw-=(e.clientX-regard.x)*0.004;pitch-=(e.clientY-regard.y)*0.004;
+    pitch=Math.max(-1.3,Math.min(1.3,pitch));regard.x=e.clientX;regard.y=e.clientY;}
+});
+const fin=e=>{if(manette&&e.pointerId===manette.id){manette=null;mv={x:0,y:0};joy.style.display='none';bille.style.left=bille.style.top='33px';}
+  if(regard&&e.pointerId===regard.id) regard=null;};
+cv.addEventListener('pointerup',fin);cv.addEventListener('pointercancel',fin);
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+
+let t0=performance.now();
+function boucle(t){
+  const dt=Math.min(0.05,(t-t0)/1000);t0=t;
+  let av=mv.y,la=mv.x;
+  if(touches['z']||touches['w']||touches['arrowup']) av=1;
+  if(touches['s']||touches['arrowdown']) av=-1;
+  if(touches['q']||touches['a']) la=-1;
+  if(touches['d']) la=1;
+  if(touches['arrowleft']) yaw+=1.8*dt;
+  if(touches['arrowright']) yaw-=1.8*dt;
+  const v=(touches['shift']?1.6:0.9)*dt;
+  const fx=-Math.sin(yaw),fz=-Math.cos(yaw);          // three : avant
+  const rx=Math.cos(yaw),rz=-Math.sin(yaw);           // three : droite
+  const dx=(fx*av+rx*la)*v,dz=(fz*av+rz*la)*v;
+  const nx=pos.x+dx,ny=pos.y-dz;                      // retour en Blender (y = -z)
+  if(dans(nx,ny)){pos.x=nx;pos.y=ny;}else if(dans(nx,pos.y)) pos.x=nx;else if(dans(pos.x,ny)) pos.y=ny;
+  camera.position.set(pos.x,OEIL,-pos.y);camera.rotation.set(pitch,yaw,0);
+  renderer.render(scene,camera);requestAnimationFrame(boucle);
+}
+// mini-plan vu de dessus : fenêtre à droite, tête de lit (papier peint) en bas
+const pc=document.getElementById('plan').getContext('2d');
+function P(x,y){return [15+(x+2.52)*44, 15+(1.78-y)*44]}
+function rect(x0,x1,y0,y1,f){const [a,b]=P(x0,y1),[c,d]=P(x1,y0);pc.fillStyle=f;pc.fillRect(Math.min(a,c),Math.min(b,d),Math.abs(c-a),Math.abs(d-b));}
+function dessinePlan(){
+  pc.clearRect(0,0,240,214);
+  rect(-1.80,2.24,-2.40,1.78,'rgba(255,255,255,.55)');rect(-2.52,-1.80,-0.15,1.78,'rgba(255,255,255,.55)');  // sol
+  rect(-1.04,0.84,-2.38,-0.25,'rgba(200,160,110,.7)');                     // lit
+  rect(-1.80,2.24,-2.46,-2.40,'rgba(90,150,80,1)');                        // papier peint
+  rect(2.24,2.34,-0.20,0.93,'rgba(140,200,255,.95)');                      // fenêtre
+  rect(-2.60,-2.52,0.02,0.80,'rgba(255,220,150,.95)');                     // porte
+  rect(0.97,1.86,1.78,1.88,'rgba(255,255,255,.8)');                        // niche
+  const [cx,cy]=P(pos.x,pos.y);const bx=-Math.sin(yaw),by=Math.cos(yaw);   // regard en Blender
+  pc.save();pc.translate(cx,cy);pc.rotate(Math.atan2(bx,by));
+  pc.fillStyle='#ff5a3c';pc.beginPath();pc.moveTo(0,-14);pc.lineTo(8,8);pc.lineTo(0,3);pc.lineTo(-8,8);pc.closePath();pc.fill();pc.restore();
+}
+setInterval(dessinePlan,100);
+document.getElementById('photo').onclick=()=>{const a=document.createElement('a');a.download='chambre.png';a.href=renderer.domElement.toDataURL('image/png');a.click();};
+requestAnimationFrame(boucle);
+setTimeout(()=>{const a=document.getElementById('aide');if(a)a.style.transition='opacity 1s',a.style.opacity=0;},9000);
+</script>
+</body>
+</html>

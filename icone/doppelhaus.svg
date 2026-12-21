@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">DoppelHaus — Les maisons de couleur</title>
+  <desc id="desc">Trois échantillons de peinture en forme de maison s'ouvrent en éventail autour d'un rivet, sur fond crème.</desc>
+  <defs>
+    <linearGradient id="background" x1="200" y1="100" x2="824" y2="924" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFF5E5"/>
+      <stop offset="1" stop-color="#E9D7BB"/>
+    </linearGradient>
+    <linearGradient id="sage" x1="408" y1="328" x2="638" y2="768" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#709082"/>
+      <stop offset="1" stop-color="#42685C"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="225" fill="url(#background)"/>
+  <rect x="104" y="104" width="816" height="816" rx="221" fill="none" stroke="#FFFFFF" stroke-opacity=".50" stroke-width="8"/>
+  <!-- Chaque lame du nuancier porte sa propre silhouette de maison. -->
+  <g transform="rotate(-30 512 730)">
+    <path d="M382 448 512 318 642 448V738Q642 780 600 780H424Q382 780 382 738Z" fill="#69472F" opacity=".12" transform="translate(0 12)"/>
+    <path d="M382 448 512 318 642 448V738Q642 780 600 780H424Q382 780 382 738Z" fill="#C37458"/>
+    <path d="M396 448 512 332 628 448" fill="none" stroke="#E7A68A" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g transform="rotate(30 512 730)">
+    <path d="M382 448 512 318 642 448V738Q642 780 600 780H424Q382 780 382 738Z" fill="#69472F" opacity=".14" transform="translate(0 12)"/>
+    <path d="M382 448 512 318 642 448V738Q642 780 600 780H424Q382 780 382 738Z" fill="#D9A34E"/>
+    <path d="M396 448 512 332 628 448" fill="none" stroke="#F1C77D" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <path d="M382 448 512 318 642 448V738Q642 780 600 780H424Q382 780 382 738Z" fill="#69472F" opacity=".16" transform="translate(0 12)"/>
+  <path d="M382 448 512 318 642 448V738Q642 780 600 780H424Q382 780 382 738Z" fill="url(#sage)"/>
+  <path d="M396 448 512 332 628 448" fill="none" stroke="#9AB3A0" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Un large échantillon crème, puis le rivet du nuancier. -->
+  <rect x="453" y="486" width="118" height="118" rx="20" fill="#FFF0D6"/>
+  <circle cx="512" cy="730" r="24" fill="#294D43"/>
+  <circle cx="512" cy="726" r="14" fill="#E7C690"/>
+</svg>
